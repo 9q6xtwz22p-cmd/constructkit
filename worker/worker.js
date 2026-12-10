@@ -197,7 +197,7 @@ async function logUse(env, rec) {
   } catch (e) { /* 記録に失敗しても本体は止めない */ }
 }
 
-const KIND_LABEL = { ai: 'AI見積', plan: '図面読み取り', import: '見積の取り込み' };
+const KIND_LABEL = { ai: 'AI見積', plan: '図面読み取り', rot: '図面の向き判定', import: '見積の取り込み' };
 
 async function usagePage(url, env) {
   const key = url.searchParams.get('key') || '';
