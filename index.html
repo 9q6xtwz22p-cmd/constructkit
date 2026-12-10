@@ -282,6 +282,16 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic Pro
 .ai-b.assumed { background:var(--red); }
 .ai-note { font-size:11px; color:var(--ink-sub); margin-top:3px; line-height:1.5; }
 .ai-assume { margin:10px 16px 14px; padding:10px 12px; background:var(--orange-soft); border-radius:9px; font-size:11.5px; line-height:1.7; }
+    /* AIからの一言と、確認してほしい点 */
+    .ai-say { margin:12px 16px 0; padding:10px 12px; background:var(--accent-soft); border-radius:10px; font-size:12.5px; line-height:1.7; }
+    .ai-ckw { margin:10px 16px 12px; }
+    .ai-ckh { font-size:12px; font-weight:800; margin-bottom:7px; }
+    .ai-ck { border:1px solid var(--rule); border-left:3px solid var(--orange); border-radius:9px; padding:10px 12px; margin-bottom:8px; background:var(--surface); }
+    .ai-ck.done { border-left-color:var(--green); opacity:.6; }
+    .ai-ckq { font-size:12.5px; font-weight:600; line-height:1.6; }
+    .ai-ckr { display:flex; gap:6px; align-items:center; margin-top:9px; flex-wrap:wrap; }
+    .ai-ckr input { width:88px; text-align:right; padding:5px 7px; font-size:12px; }
+    .ai-cks { font-size:11px; color:var(--ink-sub); }
 .past-secs { font-size:10.5px; color:var(--ink-sub); margin-top:4px; }
 .quick-sub { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; background:var(--surface); border:1px solid var(--rule-strong); border-radius:var(--radius); padding:11px 4px; font-size:11px; font-weight:600; color:var(--ink); font-family:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .quick-sub .ic { width:17px; height:17px; color:var(--ink-sub); }
@@ -1382,6 +1392,13 @@ const loadTesseract = () => loadLib('ocr');
           　　<span style="color:var(--orange);font-weight:700">AI推定</span>＝実績がない品目　／　<span style="color:var(--ink-sub);font-weight:700">変更</span>＝AIが単価を動かした<br>
           　　<span style="color:var(--red);font-weight:700">数量は仮定</span>＝<strong>AIが勝手に置いた数字です。必ず確認してください</strong><br>
           　　（依頼文に数量を書けばこの赤いバッジは消えます）<br>
+          <br>
+          　<strong>確認してほしいところ</strong>　提案の先頭に、AIからの<strong>一言</strong>と<strong>確認カード</strong>が出ます<br>
+          　　「キッチンは標準グレード（¥800,000）で見ていますが、機種はこれでよろしいですか？」のように、
+          <strong>金額が大きい項目・グレードで値段が変わる項目・仮定で置いた数量</strong>を聞いてきます<br>
+          　　その場で<strong>数量と単価を打ち替えて「この数字にする」</strong>、合っていれば<strong>「このままでOK」</strong><br>
+          　　OKを出すと<span style="color:var(--red);font-weight:700">数量は仮定</span>の赤いバッジが消えます（自分で見た数字だから）<br>
+          　　未確認が残ったまま明細に入れようとすると、件数を出して聞き直します<br>
           <br>
           　<strong>直す</strong>　提案が出たら、下の欄に直したいことだけ書いて「直す」<br>
           　　例）養生が抜けてる ／ クロスは120㎡ ／ 仮設電気はいらない ／ 処分費は別途にして<br>
@@ -3699,6 +3716,8 @@ ${history}
 - 2回目以降は「いまの明細」をベースに、言われた箇所だけを直す。関係ない項目は触らない。
 - 単価は書かなくてよい（idxがある品目は自社実績を使う）。候補にない品目だけ price を入れる。
 - reply は1〜2文の日本語で、何をしたかを簡潔に。
+- checks に「これでよいか確認してほしい点」を最大4つ入れる。優先順は、①グレードや機種で値段が大きく変わる高額項目、②金額の大きい項目、③自分が仮定で置いた数量。
+- checks の match はその品目名の一部、ask は「〜で見ていますが、これでよろしいですか？」の形の敬語1文。代金はカッコ内に書く。
 
 # 出力（JSONのみ。前後に説明文を書かない）
 {"reply":"何をしたかを1〜2文で","ops":[
@@ -3708,6 +3727,9 @@ ${history}
  {"op":"qty","match":"クロス","qty":120},
  {"op":"price","match":"クロス","price":980},
  {"op":"note","match":"クロス","note":"量産品"}
+],"checks":[
+ {"match":"キッチン","ask":"キッチンは標準グレード（¥800,000）で見ていますが、機種はこれでよろしいですか？"},
+ {"match":"クロス","ask":"クロスは120㎡と仮定していますが、この数量でよろしいですか？"}
 ]}
 
 opの使い分け：
@@ -3733,6 +3755,8 @@ opの使い分け：
     if (!m) throw new Error('AIの回答を読み取れませんでした。もう一度お試しください');
     const raw = JSON.parse(m[0]);
     const changed = aiApplyOps(raw, pastRefs);
+    aiAttachChecks(raw.checks);
+    if (aiProposal) aiProposal.reply = String(raw.reply || '').slice(0, 300);
     aiPushTurn('ai', raw.reply || (changed ? '明細を更新しました' : '変更はありません'));
     aiSetStatus('');
     aiRenderResult();
@@ -3839,6 +3863,62 @@ function aiApplyOps(raw, pastRefs) {
   return changed;
 }
 
+// AIが挙げた確認事項を、該当する品目そのものに貼る。
+// 行に貼るので、あとで数量や単価を直したときに紐づけが崩れない。
+function aiAttachChecks(checks) {
+  if (!aiProposal) return;
+  (checks || []).slice(0, 5).forEach(c => {
+    const ask = String(c && c.ask || '').slice(0, 140);
+    if (!ask) return;
+    let n = 0;
+    aiProposal.sections.forEach(sec => sec.items.forEach(it => {
+      if (n >= 3) return;
+      if (c.match && !it.name.includes(String(c.match))) return;
+      // 同じ確認に一度OKを出した行は、聞き直さない
+      if (!(it.okd && it.ask === ask)) { it.ask = ask; it.okd = false; }
+      n++;
+    }));
+  });
+}
+// 確認してほしい点を組み立てる。AIが挙げたものを先に、
+// 足りないぶんは「金額が大きいのに根拠が弱い行」を金額順に自動で拾う。
+function aiChecks() {
+  if (!aiProposal) return [];
+  const asked = [], auto = [], seen = new Set();
+  aiProposal.sections.forEach((sec, si) => sec.items.forEach((it, ii) => {
+    if (!it.on) return;
+    const amt = Math.round(it.qty * it.price);
+    if (it.ask) { asked.push({ si, ii, it, amt, ask: it.ask }); seen.add(si + '-' + ii); return; }
+    const why = it.src === 'estimate' ? '単価が自社の実績にありません。'
+              : it.qs !== 'given'    ? '数量はAIが置いた仮定です。'
+              : '';
+    if (!why) return;
+    auto.push({ si, ii, it, amt,
+      ask: `${it.name}は ${it.qty}${it.unit} × ¥${commas(it.price)}（¥${commas(amt)}）で見ています。${why}これでよろしいですか？` });
+  }));
+  asked.sort((a, b) => b.amt - a.amt);
+  auto.sort((a, b) => b.amt - a.amt);
+  return asked.concat(auto).slice(0, 6);
+}
+function aiCkOk(si, ii) {
+  const it = aiProposal && aiProposal.sections[si] && aiProposal.sections[si].items[ii];
+  if (!it) return;
+  it.okd = true;
+  if (it.qs !== 'given') it.qs = 'given';   // 本人が見てOKを出した数量は仮定ではない
+  aiRenderResult();
+}
+function aiCkFix(si, ii) {
+  const it = aiProposal && aiProposal.sections[si] && aiProposal.sections[si].items[ii];
+  if (!it) return;
+  const q = parseFloat((document.getElementById(`ckq-${si}-${ii}`) || {}).value);
+  const p = parseFloat((document.getElementById(`ckp-${si}-${ii}`) || {}).value);
+  if (isFinite(q) && q >= 0) { it.qty = q; it.qs = 'given'; }
+  if (isFinite(p) && p >= 0 && p !== it.price) { it.price = p; it.src = 'edited'; it.by = 'me'; }
+  it.okd = true;
+  aiRenderResult();
+  showPastToast(`${it.name} を ${it.qty}${it.unit} × ¥${commas(it.price)} にしました`);
+}
+
 function aiRenderResult() {
   const el = document.getElementById('ai-result');
   if (!aiProposal || !aiProposal.sections.length) {
@@ -3847,12 +3927,31 @@ function aiRenderResult() {
   }
   const lbl = { master: '実績', past: '過去', estimate: 'AI推定', edited: '変更' };
   let html = '';
+  if (aiProposal.reply) html += `<div class="ai-say">${esc(aiProposal.reply)}</div>`;
+  const cks = aiChecks();
+  if (cks.length) {
+    const left = cks.filter(c => !c.it.okd).length;
+    html += `<div class="ai-ckw"><div class="ai-ckh">${left ? `確認してほしいところ　残り${left}件` : '確認はすべて済んでいます'}</div>`;
+    cks.forEach(c => {
+      html += `<div class="ai-ck${c.it.okd ? ' done' : ''}">
+        <div class="ai-ckq">${esc(c.ask)}</div>` +
+        (c.it.okd
+          ? `<div class="ai-cks" style="margin-top:6px">確認済み　${esc(String(c.it.qty))}${esc(c.it.unit)} × ¥${commas(c.it.price)}</div>`
+          : `<div class="ai-ckr">
+              <span class="ai-cks">数量</span><input type="number" step="0.01" id="ckq-${c.si}-${c.ii}" value="${c.it.qty}">
+              <span class="ai-cks">${esc(c.it.unit)}　単価</span><input type="number" step="1" id="ckp-${c.si}-${c.ii}" value="${c.it.price}">
+              <button class="btn-sm accent" onclick="aiCkFix(${c.si},${c.ii})">この数字にする</button>
+              <button class="btn-sm" onclick="aiCkOk(${c.si},${c.ii})">このままでOK</button>
+            </div>`) + `</div>`;
+    });
+    html += '</div>';
+  }
   aiProposal.sections.forEach((sec, si) => {
     html += `<div class="ai-sec">${esc(sec.name || '未分類')}</div>`;
     sec.items.forEach((it, ii) => {
       const sub = it.src === 'master' ? `単価は実績${it.c}回`
                 : it.src === 'past'   ? '単価は似た見積から'
-                : it.src === 'edited' ? 'AIが単価を変更'
+                : it.src === 'edited' ? (it.by === 'me' ? '単価は自分で入力' : 'AIが単価を変更')
                 : '単価の実績なし';
       // 数量はほぼ全部AIの当て推量。単価の出どころと混同させない
       const qb = it.qs === 'given' ? '' : '<span class="ai-b assumed">数量は仮定</span>';
@@ -3894,6 +3993,8 @@ function aiUpdateTotal() {
     if (it.qs !== 'given') asm++;
   }));
   const warn = [];
+  const left = aiChecks().filter(c => !c.it.okd).length;
+  if (left) warn.push(`未確認 ${left}件`);
   if (asm) warn.push(`数量が仮定 ${asm}件`);
   if (est) warn.push(`単価の実績なし ${est}件`);
   document.getElementById('ai-total').innerHTML =
@@ -3906,6 +4007,8 @@ function applyAiEst(replace) {
     .map(s => ({ name: s.name, items: s.items.filter(it => it.on) }))
     .filter(s => s.items.length);
   if (!picked.length) { showPastToast('項目が選ばれていません'); return; }
+  const unck = aiChecks().filter(c => !c.it.okd).length;
+  if (unck && !confirm(`確認してほしいところが ${unck}件 残っています。このまま明細に入れますか？`)) return;
   const wrap = document.getElementById('est-items');
   if (replace) {
     if (wrap.querySelectorAll('[data-item]').length && !confirm('現在の明細をAIの提案に置き換えますか？')) return;
