@@ -1226,6 +1226,9 @@ const loadTesseract = () => loadLib('ocr');
         <input type="number" id="plan-ch" value="2400" min="1000" max="6000" step="50"
           style="width:88px;padding:6px 8px;border:1.5px solid var(--rule);border-radius:4px;font-size:13px">
         <span>mm　図面に記載があればそちらを優先します</span>
+        <label style="white-space:nowrap;margin-left:4px">ページ</label>
+        <input type="number" id="plan-page" value="1" min="1" max="20" step="1"
+          style="width:60px;padding:6px 8px;border:1.5px solid var(--rule);border-radius:4px;font-size:13px">
       </div>
       <div id="plan-status" style="display:none;font-size:12px;text-align:center;padding:7px;margin-top:8px;border-radius:4px;line-height:1.6"></div>
       <div style="font-size:10.5px;color:var(--ink-sub);margin-top:7px;line-height:1.6">
@@ -2844,12 +2847,25 @@ function planFixVertical(items, ptPerM) {
 }
 
 // ---- 図面を開く ----
-async function planReadPdf(file) {
+// スキャンや写真の図面はPNGだと数MBになり、Workerの画像上限(base64 5,000,000)を超えて弾かれる。
+// CAD出力のPDFはPNGのほうが線がくっきり出るので、超えるときだけJPEGに落とす。
+const PLAN_B64_LIMIT = 4600000;        // Worker側の上限に余裕を持たせた値
+function planEncode(cv) {
+  let url = cv.toDataURL('image/png');
+  if (url.length <= PLAN_B64_LIMIT) return { url, b64: url.split(',')[1], media: 'image/png' };
+  for (const q of [0.9, 0.8, 0.7, 0.55]) {
+    url = cv.toDataURL('image/jpeg', q);
+    if (url.length <= PLAN_B64_LIMIT) break;
+  }
+  return { url, b64: url.split(',')[1], media: 'image/jpeg' };
+}
+async function planReadPdf(file, pageNo = 1) {
   const pdfjs = await loadLib('pdf');
   pdfjs.GlobalWorkerOptions.workerSrc =
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-  const page = await doc.getPage(1);
+  const pno = Math.min(Math.max(1, pageNo | 0), doc.numPages);
+  const page = await doc.getPage(pno);
   let items = [];
   try {
     const tc = await page.getTextContent();
@@ -2862,9 +2878,9 @@ async function planReadPdf(file) {
   cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
   await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
   // rs は pt → px の倍率。文字座標はpt、画像はpxなので縮尺の換算に必要。
-  return { items, b64: cv.toDataURL('image/png').split(',')[1], media: 'image/png',
-           pages: doc.numPages, w: cv.width, h: cv.height, rs: scale,
-           url: cv.toDataURL('image/png') };
+  const enc = planEncode(cv);
+  return { items, b64: enc.b64, media: enc.media, url: enc.url,
+           pages: doc.numPages, page: pno, w: cv.width, h: cv.height, rs: scale };
 }
 function planReadImage(file) {
   return new Promise((res, rej) => {
@@ -2874,8 +2890,9 @@ function planReadImage(file) {
       const cv = document.createElement('canvas');
       cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      const url = cv.toDataURL('image/png');
-      res({ items: [], b64: url.split(',')[1], media: 'image/png', pages: 1, w: cv.width, h: cv.height, url });
+      const enc = planEncode(cv);
+      res({ items: [], b64: enc.b64, media: enc.media, url: enc.url,
+            pages: 1, page: 1, w: cv.width, h: cv.height });
     };
     img.onerror = () => rej(new Error('画像を開けませんでした'));
     img.src = URL.createObjectURL(file);
@@ -2891,7 +2908,8 @@ async function runPlan() {
   planSetStatus('図面を読み込んでいます…');
   try {
     const isPdf = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
-    const src = isPdf ? await planReadPdf(f) : await planReadImage(f);
+    const pageNo = parseInt(document.getElementById('plan-page').value) || 1;
+    const src = isPdf ? await planReadPdf(f, pageNo) : await planReadImage(f);
     planSetStatus('AIに室の形と寸法を読み取らせています…');
     const defCh = parseInt(document.getElementById('plan-ch').value) || 2400;
 
@@ -3068,7 +3086,7 @@ function planBuild(raw, defCh, src, sc, pxPerM) {
     scaleChecks: pxPerM ? [] : (raw.scale_checks || []).slice(0, 4).map(c =>
       ({ how: String(c.how || '').slice(0, 40), v: Number(c.px_per_m) || 0 })).filter(c => c.v > 0),
     img: src.url, imgW: src.w, imgH: src.h,
-    hasText: src.items.length > 0, pages: src.pages || 1,
+    hasText: src.items.length > 0, pages: src.pages || 1, page: src.page || 1,
     // 外形の裏取り。横と縦で一番大きい寸法は、たいてい建物の全体寸法。
     // 拾えた面積がこれを大きく下回っていたら、室を取りこぼしている。
     env: (() => {
@@ -3254,7 +3272,7 @@ function planRender() {
     <div style="font-size:11.5px;color:var(--ink-sub);margin-top:3px">
       ${planMeta.scale ? '縮尺 ' + esc(planMeta.scale) + '　' : ''}${planRooms.length}室を認識
       ${planMeta.hasText ? '　／　PDFの文字データから読み取り' : '　／　画像から読み取り（精度が落ちます）'}
-      ${planMeta.pages > 1 ? `　／　1ページ目のみ（全${planMeta.pages}ページ）` : ''}
+      ${planMeta.pages > 1 ? `　／　<b style="color:var(--orange)">${planMeta.page}ページ目のみ</b>（全${planMeta.pages}ページ。他の階はページ番号を変えてもう一度読み取ってください）` : ''}
     </div></div>`;
 
   const rows = planRooms.map((r, i) => {
