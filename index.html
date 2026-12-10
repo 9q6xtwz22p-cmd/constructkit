@@ -1948,8 +1948,15 @@ async function leaveOrg(orgId) {
 // ===== CONSTANTS =====
 const commas = n => Math.round(n).toLocaleString('ja-JP');
 const fmtDate = d => d.toISOString().split('T')[0];
-const units = ['式','m²','m','箇所','個','本','枚','回','人工','kg','L'];
-const unitOpts = sel => units.map(u => `<option${u===sel?' selected':''}>${u}</option>`).join('');
+// 単価マスタで実際に使われている単位をすべて入れておく。
+// ここに無い単位は <select> が拾えず、黙って先頭の「式」に化けて見積書に印字される。
+const units = ['式','㎡','㎥','ｍ','m','m²','箇所','台','個','本','枚','組','セット','段','面','回','人工','缶','袋','kg','L'];
+// 過去データや今後増える単位にも備えて、リストに無い値はその場で先頭に足す。
+// 足さないと既存の見積を開いた瞬間に単位が「式」へ書き換わってしまう。
+const unitOpts = sel => {
+  const list = (sel && !units.includes(sel)) ? [sel, ...units] : units;
+  return list.map(u => `<option${u===sel?' selected':''}>${esc(u)}</option>`).join('');
+};
 const S_COLOR = {draft:'var(--ink-sub)',sent:'var(--orange)',paid:'var(--green)',overdue:'var(--red)'};
 const S_LABEL = {draft:'下書き',sent:'送付済み',paid:'入金済み',overdue:'期限超過'};
 const S_BADGE = {draft:'badge-gray',sent:'badge-orange',paid:'badge-green',overdue:'badge-red'};
