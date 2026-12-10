@@ -1229,12 +1229,18 @@ const loadTesseract = () => loadLib('ocr');
         <label style="white-space:nowrap;margin-left:4px">ページ</label>
         <input type="number" id="plan-page" value="1" min="1" max="20" step="1"
           style="width:60px;padding:6px 8px;border:1.5px solid var(--rule);border-radius:4px;font-size:13px">
+        <label style="white-space:nowrap;margin-left:4px">向き</label>
+        <select id="plan-rot" style="padding:6px 8px;border:1.5px solid var(--rule);border-radius:4px;font-size:13px">
+          <option value="0">そのまま</option><option value="90">右に90°</option>
+          <option value="180">180°</option><option value="270">左に90°</option>
+        </select>
       </div>
       <div id="plan-status" style="display:none;font-size:12px;text-align:center;padding:7px;margin-top:8px;border-radius:4px;line-height:1.6"></div>
       <div style="font-size:10.5px;color:var(--ink-sub);margin-top:7px;line-height:1.6">
         平面図の<b>室名と寸法</b>を読み取って、床面積・周長・壁面積を室ごとに出します。計算はツール側で行うので、AIが数字を取り違えても金額には影響しません。<br>
         <b>CADから出したPDF</b>が一番正確です。縮尺と縦書き寸法の向きを文字データから計算で割り出すため、
         写真やスキャンよりも精度がはっきり上がります。<br>
+        <b>図面の文字が横向きに出ている場合は「向き」で回してください。</b>横倒しのままだと室名も寸法もほとんど読めません。<br>
         読み取ったあとに出る<b>3つの照合</b>（縮尺・外形・記載面積）を必ず見てください。拾い漏れはここに出ます。
       </div>
     </div>
@@ -2847,9 +2853,16 @@ function planFixVertical(items, ptPerM) {
 }
 
 // ---- 図面を開く ----
+// 図面が横倒しだとAIの読み取りが大きく落ちる。文字が横向きの図面は回して渡す。
+function planRotation() {
+  const v = parseInt((document.getElementById('plan-rot') || {}).value) || 0;
+  return ((v % 360) + 360) % 360;
+}
 // スキャンや写真の図面はPNGだと数MBになり、Workerの画像上限(base64 5,000,000)を超えて弾かれる。
 // CAD出力のPDFはPNGのほうが線がくっきり出るので、超えるときだけJPEGに落とす。
-const PLAN_B64_LIMIT = 4600000;        // Worker側の上限に余裕を持たせた値
+// CAD出力の線画PNGはこの値に収まる。スキャンや写真は必ず超えるのでJPEGになる。
+// Workerの上限(5,000,000)までは余裕があるが、現場の回線で数MB上げるのは待たされるので低めにする。
+const PLAN_B64_LIMIT = 1800000;
 function planEncode(cv) {
   let url = cv.toDataURL('image/png');
   if (url.length <= PLAN_B64_LIMIT) return { url, b64: url.split(',')[1], media: 'image/png' };
@@ -2866,14 +2879,18 @@ async function planReadPdf(file, pageNo = 1) {
   const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const pno = Math.min(Math.max(1, pageNo | 0), doc.numPages);
   const page = await doc.getPage(pno);
+  const rot = planRotation();
   let items = [];
   try {
     const tc = await page.getTextContent();
     items = tc.items.filter(it => String(it.str || '').trim()).map(it => planTextItem(it));
   } catch (e) { items = []; }
   const vp0 = page.getViewport({ scale: 1 });
-  const scale = Math.min(2200 / vp0.width, 2200 / vp0.height, 3);
-  const vp = page.getViewport({ scale });
+  // 長辺1568pxまで。Anthropic側でどのみち縮小されるので、これ以上送っても精度は上がらない
+  const scale = Math.min(1568 / vp0.width, 1568 / vp0.height, 3);
+  const vp = page.getViewport({ scale, rotation: (page.rotate || 0) + rot });
+  // 回したときは文字座標と画像がずれるので、文字データは使わない（画像だけで読ませる）
+  if (rot) items = [];
   const cv = document.createElement('canvas');
   cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
   await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
@@ -2886,10 +2903,16 @@ function planReadImage(file) {
   return new Promise((res, rej) => {
     const img = new Image();
     img.onload = () => {
-      const k = Math.min(2200 / img.width, 2200 / img.height, 1);
+      const k = Math.min(1568 / img.width, 1568 / img.height, 1);
+      const w = Math.round(img.width * k), h = Math.round(img.height * k);
+      const rot = planRotation();
       const cv = document.createElement('canvas');
-      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      const swap = rot === 90 || rot === 270;
+      cv.width = swap ? h : w; cv.height = swap ? w : h;
+      const cx = cv.getContext('2d');
+      cx.translate(cv.width / 2, cv.height / 2);
+      cx.rotate(rot * Math.PI / 180);
+      cx.drawImage(img, -w / 2, -h / 2, w, h);
       const enc = planEncode(cv);
       res({ items: [], b64: enc.b64, media: enc.media, url: enc.url,
             pages: 1, page: 1, w: cv.width, h: cv.height });
@@ -2939,7 +2962,8 @@ async function runPlan() {
       : `# 縮尺（重なり表示に使う）
 - px_per_m … 画像1px が実寸何mか。図面の寸法値と画像上の長さから求める。
 - origin_px … 原点（建物の北西角）が画像のどこにあるか [x, y]（px）。
-- scale_checks … 縮尺の根拠を**2つ以上**。例 [{"how":"上の寸法 4730","px_per_m":78.2},{"how":"右の寸法 3530","px_per_m":77.9}]
+- scale_checks … 縮尺の根拠を**2つ**だけ。how は20字以内。
+  例 [{"how":"上の寸法 4730","px_per_m":78.2},{"how":"右の寸法 3530","px_per_m":77.9}]
   2つの値が食い違うなら、読み違いの可能性が高い。正直に両方書くこと。`;
 
     const prompt = `添付は内装工事の平面図です。室の形と寸法を読み取ってください。画像サイズは ${src.w} × ${src.h} px です。
@@ -2955,7 +2979,7 @@ ${textBlock}
 - 内装工事の対象になる室をすべて拾う。階段・EV・PS・EPSなど対象外は入れない。
 - 室ごとに rects（矩形の配列）、ch（天井高mm。図面になければ null）、
   openings（その室に付く建具・窓。[{n:"会議室1扉", w:800, h:2030, q:1}]）を書く。
-- ev に、どの寸法値を使ったかを短く書く。
+- ev に、どの寸法値を使ったかを**30字以内**で書く。長い説明は不要。
 - 自信がなければ sure を false。**推測で数字を作らないこと。**
 - 読み取れない室は rects を空にして sure を false、ev に理由を書く。
 
@@ -2989,15 +3013,16 @@ rects に外形の矩形を入れ、name を "店舗全体" などにしてよ�
 
     const res = await fetch(AI_ENDPOINT, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      // prefill で回答を「{」から始めさせる。前置きや思考文を挟む余地をなくす。
-      body: JSON.stringify({ prompt, prefill: '{', kind: 'plan', dev: devName(),
+      // prefill（回答の書き出し指定）は使わない。Sonnet 5.5 が受け付けず、
+      // 毎回 Haiku に落ちて読み取りが大きく落ちていた。JSONは planParse が取り出す。
+      body: JSON.stringify({ prompt, kind: 'plan', dev: devName(),
                              images: [{ media_type: src.media, data: src.b64 }] })
     });
     if (!res.ok) {
       let detail = ''; try { detail = (await res.json()).error || ''; } catch (e) {}
       throw new Error(detail || `AIに接続できませんでした（${res.status}）`);
     }
-    planBuild(planParse(await res.json(), '{'), defCh, src, sc, pxPerM);
+    planBuild(planParse(await res.json(), ''), defCh, src, sc, pxPerM);
     planSetStatus('');
     planRender();
   } catch (e) {
