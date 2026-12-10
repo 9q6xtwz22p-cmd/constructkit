@@ -3993,13 +3993,13 @@ function aiUpdateTotal() {
     if (it.qs !== 'given') asm++;
   }));
   const warn = [];
-  const left = aiChecks().filter(c => !c.it.okd).length;
-  if (left) warn.push(`未確認 ${left}件`);
   if (asm) warn.push(`数量が仮定 ${asm}件`);
   if (est) warn.push(`単価の実績なし ${est}件`);
+  const left = aiChecks().filter(c => !c.it.okd).length;
   document.getElementById('ai-total').innerHTML =
     `${n}項目 ¥${commas(sum)}` +
-    (warn.length ? `<span style="font-weight:600;color:var(--red);font-size:11px"> ／ 要確認 ${warn.join('・')}</span>` : '');
+    (left ? `<span style="font-weight:700;color:var(--red);font-size:11px"> ／ 確認が ${left}件 残っています</span>` : '') +
+    (warn.length ? `<span style="font-weight:600;color:var(--ink-sub);font-size:11px"> ／ ${warn.join('・')}</span>` : '');
 }
 function applyAiEst(replace) {
   if (!aiProposal) return;
