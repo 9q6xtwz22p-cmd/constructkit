@@ -111,19 +111,23 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic Pro
   .ac-date { text-align: right; font-size: 10.5px; margin-bottom: 10px; }
   .ac-toline { margin: 0 0 10px 22px; }
   .ac-to-name { font-size: 13px; font-weight: 700; border-bottom: 1.2px solid #000; padding: 0 90px 3px 4px; }
-  .ac-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
-  .ac-greet { flex: 1.15; font-size: 9px; line-height: 1.85; padding-left: 4px; }
-  .ac-from { flex: 0 0 44%; font-size: 10.5px; line-height: 1.75; position: relative; }
+  /* 実物は左に「謹啓→件名→御見積金額」、右に「自社情報→印鑑枠」が並ぶ。
+     実測（A4・pt）: 左 68〜380 / 右 393〜534。印鑑枠は御見積金額と同じ高さ。 */
+  .ac-head { display: flex; justify-content: space-between; gap: 13px; margin-bottom: 4px; }
+  .ac-left { flex: 0 0 66%; min-width: 0; }
+  .ac-greet { font-size: 9px; line-height: 1.85; padding-left: 4px; }
+  .ac-from { flex: 0 0 31%; font-size: 10.5px; line-height: 1.75; position: relative; }
   .ac-from-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
   .ac-from-staff { margin-top: 3px; }
   .ac-lic { font-size: 8.5px; margin-top: 2px; }
-  .ac-seal { display: flex; margin-top: 6px; }
-  .ac-seal span { width: 38px; height: 38px; border: 1px solid #000; margin-left: -1px; display: block; text-align: center; padding: 3px; }
+  .ac-seal { display: flex; margin-top: 18px; }
+  .ac-seal span { width: 43px; height: 42px; border: 1px solid #000; margin-left: -1px; display: block; text-align: center; padding: 3px; }
   .ac-seal img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .ac-lbl { font-size: 11px; font-weight: 700; margin-right: 26px; }
-  .ac-subject { margin: 8px 0 8px 22px; }
+  .ac-subject { margin: 10px 0 10px 19px; }
+  .ac-subject .ac-lbl { display: inline-block; width: 84px; font-size: 12px; font-weight: 700; }
   .ac-subject-v { font-size: 13px; font-weight: 700; }
-  .ac-amount { display: table; border: 1.4px solid #000; background: #FBE5D2; padding: 6px 18px; margin: 0 0 10px 22px; }
+  .ac-amount { display: table; border: 1.4px solid #000; background: #FBE5D2; padding: 6px 18px; margin: 0 0 10px 0; }
   .ac-amount-l, .ac-amount-v { display: table-cell; vertical-align: baseline; }
   .ac-amount-l { padding-right: 18px; }
   .ac-amount-l { font-size: 13px; font-weight: 700; }
@@ -2028,6 +2032,7 @@ function renderEstList() {
         <div style="font-size:13px;font-weight:700">¥${commas(e.grand||0)}</div>
         ${e.profit?`<div style="font-size:10px;color:var(--green)">粗利 ${e.profitRate||0}%</div>`:''}
         <button class="btn-sm" style="margin-top:4px;font-size:10px;padding:4px 8px" onclick="event.stopPropagation();printEst('${e.id}')"><svg class="ic" viewBox="0 0 20 20"><use href="#i-print"/></svg> PDF</button>
+        <button class="btn-sm" style="margin-top:4px;margin-left:4px;font-size:10px;padding:4px 8px" title="相手が直せるExcelで書き出す" onclick="event.stopPropagation();exportEstXlsx('${e.id}')">Excel</button>
       </div>
     </div>`).join('');
 }
@@ -2064,7 +2069,7 @@ function estEditForm(id) {
   currentEstId=id;
   document.getElementById('est-list-view').style.display='none';
   document.getElementById('est-edit-view').style.display='block';
-  document.getElementById('topbar-actions').innerHTML=`<button class="btn btn-ghost" onclick="shareEst('${id}')" style="padding:8px 12px;font-size:13px" title="メール送信"><svg class="ic" viewBox="0 0 20 20"><use href="#i-mail"/></svg> </button><button class="btn btn-ghost" onclick="printEst('${id}')" style="padding:8px 12px;font-size:13px"><svg class="ic" viewBox="0 0 20 20"><use href="#i-print"/></svg> </button><button class="btn btn-primary" onclick="saveEstimate()" style="padding:8px 14px;font-size:13px">保存</button>`;
+  document.getElementById('topbar-actions').innerHTML=`<button class="btn btn-ghost" onclick="shareEst('${id}')" style="padding:8px 12px;font-size:13px" title="メール送信"><svg class="ic" viewBox="0 0 20 20"><use href="#i-mail"/></svg> </button><button class="btn btn-ghost" onclick="printEst('${id}')" style="padding:8px 12px;font-size:13px"><svg class="ic" viewBox="0 0 20 20"><use href="#i-print"/></svg> </button><button class="btn btn-ghost" onclick="exportEstXlsx('${id}')" style="padding:8px 12px;font-size:12px" title="相手が直せるExcelで書き出す">Excel</button><button class="btn btn-primary" onclick="saveEstimate()" style="padding:8px 14px;font-size:13px">保存</button>`;
   document.getElementById('est-delete-wrap').style.display='block';
   document.getElementById('est-num').textContent=est.num;
   document.getElementById('est-date-sub').textContent='作成日: '+(est.date||'');
@@ -4408,6 +4413,8 @@ function buildPrintHTML(type, data) {
   </div>`;
 }
 // ===== エークラフト形式（表紙＋内訳明細） =====
+// 実物の見積書30通のうち、ほぼ全通に入っている但し書き。
+const DEF_NOTES='※項目に無い工事は追加工事となります。\n※工事用電力・工事用水をご支給ください。';
 // 保存済みの items（section/item の並び）を工事区分ごとにまとめ直す
 function groupSections(items) {
   const secs=[]; let cur=null;
@@ -4427,7 +4434,8 @@ function buildAcraftHTML(est) {
   const taxRate=(est.taxRate!=null?est.taxRate:0.10);
   const jpDate=d=>{ if(!d) return ''; const p=String(d).split('-'); return p.length===3?`${p[0]}年${+p[1]}月${+p[2]}日`:d; };
   const money=n=>'¥'+commas(n||0);
-  const COVER_ROWS=18, DETAIL_ROWS=27;   // 実物に合わせて枠を下まで引く
+  // 実物の見積書30通を測った行数。表紙23行・内訳32行で、枠が備考欄の直前まで届く。
+  const COVER_ROWS=23, DETAIL_ROWS=32;
 
   const row=(n,q,u,p,a,cls='')=>`<tr${cls?` class="${cls}"`:''}><td class="ac-n">${esc(n)}</td><td class="ac-q">${q===''||q==null?'':q}</td><td class="ac-u">${esc(u||'')}</td><td class="ac-p">${p===''||p==null?'':commas(p)}</td><td class="ac-a">${a===''||a==null?'':commas(a)}</td></tr>`;
   const blank=n=>Array.from({length:Math.max(0,n)},()=>'<tr class="ac-blank"><td class="ac-n">&nbsp;</td><td class="ac-q"></td><td class="ac-u"></td><td class="ac-p"></td><td class="ac-a"></td></tr>').join('');
@@ -4453,8 +4461,12 @@ function buildAcraftHTML(est) {
     <div class="ac-date">${jpDate(est.date)}</div>
     <div class="ac-toline"><span class="ac-to-name">${esc(est.client||'')} 様</span></div>
     <div class="ac-head">
+      <div class="ac-left">
       <div class="ac-greet">謹啓　時下ますますご清栄のこととお慶び申し上げ、また平素の格別のお引き立てに深謝致します。<br>
       さて、今回下記内容にてお見積りを発行させて頂きました故、何卒ご用命賜りますよう宜しくお取り計らい下さるよう心よりお願い申し上げます。</div>
+      <div class="ac-subject"><span class="ac-lbl">件名</span><span class="ac-subject-v">${esc(est.project||'')}</span></div>
+      <div class="ac-amount"><span class="ac-amount-l">御見積金額(消費税別)</span><span class="ac-amount-v">${money(est.sub)}</span></div>
+      </div>
       <div class="ac-from">
         <div class="ac-from-name">${esc(co.name||'')}</div>
         ${co.zip?`<div>〒${esc(co.zip)}</div>`:''}
@@ -4468,13 +4480,11 @@ function buildAcraftHTML(est) {
         </div>
       </div>
     </div>
-    <div class="ac-subject"><span class="ac-lbl">件名</span><span class="ac-subject-v">${esc(est.project||'')}</span></div>
-    <div class="ac-amount"><span class="ac-amount-l">御見積金額(消費税別)</span><span class="ac-amount-v">${money(est.sub)}</span></div>
     <table class="ac-tbl">
       <thead><tr><th class="ac-n">摘　　要</th><th class="ac-q">数量</th><th class="ac-u">単位</th><th class="ac-p">単価</th><th class="ac-a">金　額</th></tr></thead>
       <tbody>${cover}${totalBlock(est.sub,est.tax,est.grand)}</tbody>
     </table>
-    <div class="ac-notesbox">${est.notes?esc(est.notes).replace(/\n/g,'<br>'):'※項目に無い工事は追加工事となります。'}</div>
+    <div class="ac-notesbox">${esc(est.notes||DEF_NOTES).replace(/\n/g,'<br>')}</div>
     <div class="ac-footrow">
       <table class="ac-foottbl">
         <tr><td class="ac-fl">担当者</td><td class="ac-fv">${esc(co.staff||est.staff||'')}</td></tr>
@@ -5854,6 +5864,124 @@ function deleteDrawing(i) {
   if (!confirm('この図面を削除しますか？')) return;
   cases[currentCaseIdx].drawings.splice(i, 1);
   persist(); renderDrawings();
+}
+
+// ===== 見積1件をExcelにする（相手が直せる形） =====
+// ねらいは「渡した先で数字をいじれること」。
+// 金額はベタ打ちせず =数量*単価 の式で入れる。数量や単価を直せば、
+// 内訳 → 表紙 → 小計 → 消費税 → 合計 まで自動で follow する。
+function xlsxSheetName(name, used) {
+  // Excelのシート名は31字まで。: \ / ? * [ ] は使えない。
+  let s = String(name || '').replace(/[:\\\/?*\[\]]/g, '－').trim().slice(0, 28) || 'シート';
+  let n = s, i = 2;
+  while (used.has(n)) { n = s.slice(0, 26) + '(' + (i++) + ')'; }
+  used.add(n);
+  return n;
+}
+// 他シートを参照するときの書き方。日本語名はクォートで囲む。
+const xlsxRef = (sheet, cell) => `'${String(sheet).replace(/'/g, "''")}'!${cell}`;
+
+async function exportEstXlsx(id) {
+  const est = estimates.find(e => String(e.id) === String(id));
+  if (!est) { alert('見積が見つかりません'); return; }
+  try { await loadXLSX(); } catch (e) { alert('Excel出力の準備に失敗しました: ' + e.message); return; }
+
+  const co   = JSON.parse(localStorage.getItem('ck_company') || '{}');
+  const secs = groupSections(est.items);
+  const rate = (est.taxRate != null ? est.taxRate : 0.10);
+  const used = new Set();
+  const wb   = XLSX.utils.book_new();
+  const num  = (v) => ({ t: 'n', v: Number(v) || 0, z: '#,##0' });
+  const fml  = (f) => ({ t: 'n', f, z: '#,##0' });
+
+  // ---- 内訳のシートを先に作る。表紙はここの合計を参照する ----
+  const secSheets = secs.map(s => {
+    const name = xlsxSheetName(s.name || '工事', used);
+    const rows = [
+      ['内訳明細書'], [''],
+      ['工事名称', s.name || ''],
+      [''],
+      ['摘要', '数量', '単位', '単価', '金額']
+    ];
+    const first = rows.length + 1;                     // 1始まりの行番号
+    s.items.forEach(it => rows.push([
+      it.name || '', Number(it.qty) || 0, it.unit || '', Number(it.price) || 0, null
+    ]));
+    const last = first + s.items.length - 1;
+    const totalRow = last + 2;                          // 1行あけて合計
+    rows.push([''], ['', '', '', '合計', null]);
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    // 金額を式にする
+    for (let r = first; r <= last; r++)
+      ws['E' + r] = fml(`ROUND(B${r}*D${r},0)`);
+    for (let r = first; r <= last; r++) { ws['B' + r].z = '#,##0.##'; ws['D' + r].z = '#,##0'; }
+    ws['E' + totalRow] = s.items.length ? fml(`SUM(E${first}:E${last})`) : num(0);
+    ws['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 7 }, { wch: 13 }, { wch: 15 }];
+    XLSX.utils.book_append_sheet(wb, ws, name);
+    return { name, totalCell: 'E' + totalRow };
+  });
+
+  // ---- 表紙 ----
+  const jp = d => { const p = String(d || '').split('-'); return p.length === 3 ? `${p[0]}年${+p[1]}月${+p[2]}日` : (d || ''); };
+  const head = [
+    ['御見積書'], [''],
+    ['見積番号', est.num || ''],
+    ['見積日',   jp(est.date)],
+    ['有効期限', jp(est.expiry)],
+    ['宛先',     (est.client || '') + ' 様'],
+    ['件名',     est.project || ''],
+    ['場所',     est.address || ''],
+    ['担当者',   co.staff || est.staff || ''],
+    ['発行元',   co.name || ''],
+    [''],
+    ['摘要', '数量', '単位', '単価', '金額']
+  ];
+  const r0 = head.length + 1;                           // 工事区分の1行目
+  secSheets.forEach(() => head.push(['', 1, '式', null, null]));
+  const secLast = r0 + secSheets.length - 1;
+  const mgmtRow = secLast + 1;
+  const miscRow = secLast + 2;
+  head.push(['現場管理費', Number(est.mgmtPct) || 0, '％', null, null]);
+  head.push(['諸経費',     Number(est.miscPct) || 0, '％', null, null]);
+  const discRow  = miscRow + 1;
+  const subRow   = discRow + 1;
+  const taxRow   = subRow + 1;
+  const grandRow = taxRow + 1;
+  head.push(['出精値引き', '', '', '', null]);
+  head.push(['小計',       '', '', '', null]);
+  head.push(['消費税等',   '', '', '', null]);
+  head.push(['合計',       '', '', '', null]);
+  head.push(['']);
+  head.push(['備考', est.notes || DEF_NOTES]);
+  head.push(['']);
+  head.push(['※ 金額は式で入っています。数量・単価・％を直すと合計まで自動で変わります。']);
+  head.push(['※ 工事区分の金額は、下のシート（内訳）の合計を見ています。']);
+
+  const cover = XLSX.utils.aoa_to_sheet(head);
+  // 工事区分の行：名前と、内訳シートの合計への参照
+  secSheets.forEach((s, i) => {
+    const r = r0 + i;
+    cover['A' + r] = { t: 's', v: s.name };
+    cover['D' + r] = fml(xlsxRef(s.name, s.totalCell));
+    cover['E' + r] = fml(`ROUND(B${r}*D${r},0)`);
+  });
+  const workSum = secSheets.length ? `SUM(E${r0}:E${secLast})` : '0';
+  cover['E' + mgmtRow] = fml(`ROUND((${workSum})*B${mgmtRow}/100,0)`);
+  cover['E' + miscRow] = fml(`ROUND((${workSum})*B${miscRow}/100,0)`);
+  cover['E' + discRow] = num(est.discount || 0);        // 値引きは手で決める額なので式にしない
+  cover['E' + subRow]  = fml(`${workSum}+E${mgmtRow}+E${miscRow}`);
+  cover['E' + taxRow]  = fml(`ROUND(E${subRow}*${rate},0)`);
+  cover['E' + grandRow]= fml(`E${subRow}+E${taxRow}-E${discRow}`);
+  cover['!cols'] = [{ wch: 26 }, { wch: 9 }, { wch: 7 }, { wch: 15 }, { wch: 16 }];
+  // 表紙を先頭に差し込む
+  const coverName = xlsxSheetName('表紙', used);
+  XLSX.utils.book_append_sheet(wb, cover, coverName);
+  wb.SheetNames = [coverName, ...wb.SheetNames.filter(n => n !== coverName)];
+
+  const safe = s => String(s || '').replace(/[\\\/:*?"<>|]/g, '').slice(0, 40);
+  XLSX.writeFile(wb, `見積_${safe(est.client)}_${safe(est.project) || est.num}.xlsx`);
+  if (typeof showPastToast === 'function')
+    showPastToast('Excelを書き出しました。数量・単価を直すと合計まで自動で変わります');
 }
 
 // ===== EXCEL EXPORT =====
