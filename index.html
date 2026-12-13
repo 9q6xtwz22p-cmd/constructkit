@@ -328,7 +328,9 @@ window.__libs = {};
 const LIBS = {
   xlsx: { src:'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', global:'XLSX',      integrity:'' },
   ocr:  { src:'https://cdn.jsdelivr.net/npm/tesseract.js@4.1.4/dist/tesseract.min.js', global:'Tesseract', integrity:'' },
-  pdf:  { src:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', global:'pdfjsLib', integrity:'' }
+  pdf:  { src:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', global:'pdfjsLib', integrity:'' },
+  // 見積1件を帳票の形でExcelにするのに使う。SheetJSは罫線や色を書けないため。
+  excel:{ src:'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', global:'ExcelJS', integrity:'' }
 };
 function loadLib(key) {
   const L = LIBS[key];
@@ -348,6 +350,7 @@ function loadLib(key) {
   return __libs[key];
 }
 const loadXLSX      = () => loadLib('xlsx');
+const loadExcelJS   = () => loadLib('excel');
 const loadTesseract = () => loadLib('ocr');
 </script>
 <script src="pricedb.js"></script>
@@ -5883,10 +5886,18 @@ function deleteDrawing(i) {
   persist(); renderDrawings();
 }
 
-// ===== 見積1件をExcelにする（相手が直せる形） =====
-// ねらいは「渡した先で数字をいじれること」。
-// 金額はベタ打ちせず =数量*単価 の式で入れる。数量や単価を直せば、
-// 内訳 → 表紙 → 小計 → 消費税 → 合計 まで自動で follow する。
+// ===== 見積1件をExcelにする（紙と同じ見た目で、相手が直せる形） =====
+// ねらいは2つ。
+//  1. 紙（PDF）と同じ体裁にする。石井さんが見たときに別物に見えないように。
+//  2. 数字をいじれること。金額はベタ打ちせず =数量*単価 の式で入れる。
+//     内訳 → 表紙 → 小計 → 消費税 → 合計 まで自動でついてくる。
+// 罫線と色が要るのでExcelJSを使う（SheetJSは書けない）。
+//
+// 列の割り当て（紙の5列を8列に割って、ヘッダー部分の配置に余裕を持たせる）
+//   A〜D = 摘要   E = 数量   F = 単位   G = 単価   H = 金額
+const XL_BEIGE = 'FFFBE5D2';
+const XL_COLS  = [{ w: 13 }, { w: 11 }, { w: 10 }, { w: 10 }, { w: 9 }, { w: 7 }, { w: 14 }, { w: 16 }];
+
 function xlsxSheetName(name, used) {
   // Excelのシート名は31字まで。: \ / ? * [ ] は使えない。
   let s = String(name || '').replace(/[:\\\/?*\[\]]/g, '－').trim().slice(0, 28) || 'シート';
@@ -5898,107 +5909,335 @@ function xlsxSheetName(name, used) {
 // 他シートを参照するときの書き方。日本語名はクォートで囲む。
 const xlsxRef = (sheet, cell) => `'${String(sheet).replace(/'/g, "''")}'!${cell}`;
 
+// --- 見た目を付ける小道具 ---
+const xlBorder = (w) => ({ style: w || 'thin', color: { argb: 'FF000000' } });
+function xlBox(ws, range, w) {
+  // 範囲の外周だけに線を引く
+  const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range);
+  const c0 = xlColNum(m[1]), r0 = +m[2], c1 = xlColNum(m[3]), r1 = +m[4];
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const cell = ws.getCell(r, c), b = Object.assign({}, cell.border);
+    if (r === r0) b.top = xlBorder(w);
+    if (r === r1) b.bottom = xlBorder(w);
+    if (c === c0) b.left = xlBorder(w);
+    if (c === c1) b.right = xlBorder(w);
+    cell.border = b;
+  }
+}
+function xlColNum(s) { let n = 0; for (const ch of s) n = n * 26 + (ch.charCodeAt(0) - 64); return n; }
+function xlFill(ws, range, argb) {
+  const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range) || /^([A-Z]+)(\d+)()()$/.exec(range);
+  const c0 = xlColNum(m[1]), r0 = +m[2], c1 = m[3] ? xlColNum(m[3]) : c0, r1 = m[4] ? +m[4] : r0;
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++)
+    ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+}
+// 明細1行ぶんの枠（5つのマスに縦罫線）
+function xlRowGrid(ws, r) {
+  [['A', 'D'], ['E', 'E'], ['F', 'F'], ['G', 'G'], ['H', 'H']].forEach(([a, b]) =>
+    xlBox(ws, `${a}${r}:${b}${r}`));
+}
+function xlSetup(ws) {
+  ws.columns = XL_COLS.map(c => ({ width: c.w }));
+  // 紙と同じく1枚に収める（縦も横も1ページ）
+  ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true,
+                   fitToWidth: 1, fitToHeight: 1,
+                   margins: { left: .4, right: .4, top: .5, bottom: .4, header: .2, footer: .2 } };
+  ws.views = [{ showGridLines: false }];
+}
+// 明細表の1行を書く（金額は式）
+function xlItemRow(ws, r, name, qty, unit, price, amountFormula) {
+  ws.mergeCells(`A${r}:D${r}`);
+  ws.getCell(`A${r}`).value = name || '';
+  ws.getCell(`A${r}`).alignment = { vertical: 'middle' };
+  ws.getCell(`E${r}`).value = (qty === '' || qty == null) ? '' : qty;
+  ws.getCell(`F${r}`).value = unit || '';
+  ws.getCell(`G${r}`).value = (price === '' || price == null) ? '' : price;
+  if (amountFormula) ws.getCell(`H${r}`).value = { formula: amountFormula };
+  ['E', 'F'].forEach(c => ws.getCell(`${c}${r}`).alignment = { horizontal: 'center', vertical: 'middle' });
+  ['G', 'H'].forEach(c => { const x = ws.getCell(`${c}${r}`); x.numFmt = '#,##0'; x.alignment = { horizontal: 'right', vertical: 'middle' }; });
+  ws.getCell(`E${r}`).numFmt = '#,##0.##';
+  ws.getRow(r).height = 16;
+  xlRowGrid(ws, r);
+}
+// 小計・消費税等・合計の3行
+function xlTotalBlock(ws, r, subF, taxF, grandF) {
+  const put = (row, label, f, beige) => {
+    ws.mergeCells(`A${row}:D${row}`);
+    const a = ws.getCell(`A${row}`);
+    a.value = label; a.alignment = { horizontal: 'center', vertical: 'middle' }; a.font = { bold: true };
+    const h = ws.getCell(`H${row}`);
+    h.value = { formula: f }; h.numFmt = '#,##0';
+    h.alignment = { horizontal: 'right', vertical: 'middle' }; h.font = { bold: true };
+    ws.getRow(row).height = 17;
+    xlRowGrid(ws, row);
+    if (beige) xlFill(ws, `A${row}:H${row}`, XL_BEIGE);
+  };
+  put(r,     '小　　計',   subF,   false);
+  put(r + 1, '消 費 税 等', taxF,   true);
+  put(r + 2, '合　　計',   grandF, true);
+}
+
 async function exportEstXlsx(id) {
   const est = estimates.find(e => String(e.id) === String(id));
   if (!est) { alert('見積が見つかりません'); return; }
-  try { await loadXLSX(); } catch (e) { alert('Excel出力の準備に失敗しました: ' + e.message); return; }
+  let ExcelJSLib;
+  try { ExcelJSLib = await loadExcelJS(); }
+  catch (e) { alert('Excel出力の準備に失敗しました: ' + e.message); return; }
 
   const co   = JSON.parse(localStorage.getItem('ck_company') || '{}');
   const secs = groupSections(est.items);
   const rate = (est.taxRate != null ? est.taxRate : 0.10);
   const used = new Set();
-  const wb   = XLSX.utils.book_new();
-  const num  = (v) => ({ t: 'n', v: Number(v) || 0, z: '#,##0' });
-  const fml  = (f) => ({ t: 'n', f, z: '#,##0' });
-
-  // ---- 内訳のシートを先に作る。表紙はここの合計を参照する ----
-  const secSheets = secs.map(s => {
-    const name = xlsxSheetName(s.name || '工事', used);
-    const rows = [
-      ['内訳明細書'], [''],
-      ['工事名称', s.name || ''],
-      [''],
-      ['摘要', '数量', '単位', '単価', '金額']
-    ];
-    const first = rows.length + 1;                     // 1始まりの行番号
-    s.items.forEach(it => rows.push([
-      it.name || '', Number(it.qty) || 0, it.unit || '', Number(it.price) || 0, null
-    ]));
-    const last = first + s.items.length - 1;
-    const totalRow = last + 2;                          // 1行あけて合計
-    rows.push([''], ['', '', '', '合計', null]);
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    // 金額を式にする
-    for (let r = first; r <= last; r++)
-      ws['E' + r] = fml(`ROUND(B${r}*D${r},0)`);
-    for (let r = first; r <= last; r++) { ws['B' + r].z = '#,##0.##'; ws['D' + r].z = '#,##0'; }
-    ws['E' + totalRow] = s.items.length ? fml(`SUM(E${first}:E${last})`) : num(0);
-    ws['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 7 }, { wch: 13 }, { wch: 15 }];
-    XLSX.utils.book_append_sheet(wb, ws, name);
-    return { name, totalCell: 'E' + totalRow };
-  });
-
-  // ---- 表紙 ----
+  const wb   = new ExcelJSLib.Workbook();
   const jp = d => { const p = String(d || '').split('-'); return p.length === 3 ? `${p[0]}年${+p[1]}月${+p[2]}日` : (d || ''); };
-  const head = [
-    ['御見積書'], [''],
-    ['見積番号', est.num || ''],
-    ['見積日',   jp(est.date)],
-    ['有効期限', jp(est.expiry)],
-    ['宛先',     (est.client || '') + ' 様'],
-    ['件名',     est.project || ''],
-    ['場所',     est.address || ''],
-    ['担当者',   co.staff || est.staff || ''],
-    ['発行元',   co.name || ''],
-    [''],
-    ['摘要', '数量', '単位', '単価', '金額']
-  ];
-  const r0 = head.length + 1;                           // 工事区分の1行目
-  secSheets.forEach(() => head.push(['', 1, '式', null, null]));
-  const secLast = r0 + secSheets.length - 1;
-  const mgmtRow = secLast + 1;
-  const miscRow = secLast + 2;
-  head.push(['現場管理費', Number(est.mgmtPct) || 0, '％', null, null]);
-  head.push(['諸経費',     Number(est.miscPct) || 0, '％', null, null]);
-  const discRow  = miscRow + 1;
-  const subRow   = discRow + 1;
-  const taxRow   = subRow + 1;
-  const grandRow = taxRow + 1;
-  head.push(['出精値引き', '', '', '', null]);
-  head.push(['小計',       '', '', '', null]);
-  head.push(['消費税等',   '', '', '', null]);
-  head.push(['合計',       '', '', '', null]);
-  head.push(['']);
-  head.push(['備考', est.notes || DEF_NOTES]);
-  head.push(['']);
-  head.push(['※ 金額は式で入っています。数量・単価・％を直すと合計まで自動で変わります。']);
-  head.push(['※ 工事区分の金額は、下のシート（内訳）の合計を見ています。']);
 
-  const cover = XLSX.utils.aoa_to_sheet(head);
-  // 工事区分の行：名前と、内訳シートの合計への参照
-  secSheets.forEach((s, i) => {
-    const r = r0 + i;
-    cover['A' + r] = { t: 's', v: s.name };
-    cover['D' + r] = fml(xlsxRef(s.name, s.totalCell));
-    cover['E' + r] = fml(`ROUND(B${r}*D${r},0)`);
+  // 紙と同じ行数。実物30通を測った値。
+  const COVER_ROWS = 23, DETAIL_ROWS = 32;
+
+  // ---- 表紙を先に作る（1枚目にしたいので）----
+  const cover = wb.addWorksheet(xlsxSheetName('表紙', used));
+  xlSetup(cover);
+
+  cover.mergeCells('A1:H1');
+  const t = cover.getCell('A1');
+  t.value = '御  見  積  書';
+  t.font = { size: 18, bold: true };
+  t.alignment = { horizontal: 'center', vertical: 'middle' };
+  cover.getRow(1).height = 30;
+  xlFill(cover, 'A1:H1', XL_BEIGE);
+
+  cover.mergeCells('G2:H2');
+  cover.getCell('G2').value = 'No. 01';
+  cover.getCell('G2').alignment = { horizontal: 'right' };
+  cover.getCell('G2').font = { size: 9 };
+
+  // 太い二重線
+  cover.getRow(3).height = 4;
+  xlBox(cover, 'A3:H3', 'medium');
+
+  cover.mergeCells('G4:H4');
+  cover.getCell('G4').value = jp(est.date);
+  cover.getCell('G4').alignment = { horizontal: 'right' };
+  cover.getCell('G4').font = { size: 10 };
+
+  cover.mergeCells('B5:E5');
+  const to = cover.getCell('B5');
+  to.value = (est.client || '') + '　様';
+  to.font = { size: 12, bold: true };
+  to.border = { bottom: xlBorder() };
+  cover.getRow(5).height = 20;
+
+  // 謹啓（左） と 自社情報（右）
+  cover.mergeCells('A6:D10');
+  const greet = cover.getCell('A6');
+  greet.value = '謹啓　時下ますますご清栄のこととお慶び申し上げ、また平素の格別のお引き立てに深謝致します。'
+              + 'さて、今回下記内容にてお見積りを発行させて頂きました故、何卒ご用命賜りますよう'
+              + '宜しくお取り計らい下さるよう心よりお願い申し上げます。';
+  greet.alignment = { wrapText: true, vertical: 'top' };
+  greet.font = { size: 9 };
+  [6, 7, 8, 9, 10].forEach(r => cover.getRow(r).height = 15);  // 挨拶文が件名にかぶらないように
+
+  const fromLines = [
+    [co.name || '', { size: 13, bold: true }],
+    [co.zip ? '〒' + co.zip : '', { size: 10 }],
+    [co.address || '', { size: 10 }],
+    [co.tel ? 'Tel ' + co.tel : '', { size: 10 }],
+    [co.staff || est.staff || '', { size: 10 }],
+    [co.license || '', { size: 9 }]
+  ].filter(l => l[0]);
+  fromLines.slice(0, 5).forEach((l, i) => {
+    const r = 6 + i;
+    cover.mergeCells(`F${r}:H${r}`);
+    cover.getCell(`F${r}`).value = l[0];
+    cover.getCell(`F${r}`).font = l[1];
   });
-  const workSum = secSheets.length ? `SUM(E${r0}:E${secLast})` : '0';
-  cover['E' + mgmtRow] = fml(`ROUND((${workSum})*B${mgmtRow}/100,0)`);
-  cover['E' + miscRow] = fml(`ROUND((${workSum})*B${miscRow}/100,0)`);
-  cover['E' + discRow] = num(est.discount || 0);        // 値引きは手で決める額なので式にしない
-  cover['E' + subRow]  = fml(`${workSum}+E${mgmtRow}+E${miscRow}`);
-  cover['E' + taxRow]  = fml(`ROUND(E${subRow}*${rate},0)`);
-  cover['E' + grandRow]= fml(`E${subRow}+E${taxRow}-E${discRow}`);
-  cover['!cols'] = [{ wch: 26 }, { wch: 9 }, { wch: 7 }, { wch: 15 }, { wch: 16 }];
-  // 表紙を先頭に差し込む
-  const coverName = xlsxSheetName('表紙', used);
-  XLSX.utils.book_append_sheet(wb, cover, coverName);
-  wb.SheetNames = [coverName, ...wb.SheetNames.filter(n => n !== coverName)];
 
-  const safe = s => String(s || '').replace(/[\\\/:*?"<>|]/g, '').slice(0, 40);
-  XLSX.writeFile(wb, `見積_${safe(est.client)}_${safe(est.project) || est.num}.xlsx`);
+  cover.getCell('A11').value = '件名';
+  cover.getCell('A11').font = { size: 12, bold: true };
+  cover.mergeCells('B11:D11');
+  cover.getCell('B11').value = est.project || '';
+  cover.getCell('B11').font = { size: 13, bold: true };
+  cover.getRow(11).height = 20;
+
+  // 御見積金額（左）と 印鑑枠（右）を同じ行に。紙もこの並び。
+  cover.getRow(12).height = 34;
+  cover.mergeCells('A12:B12');
+  const al = cover.getCell('A12');
+  al.value = '御見積金額(消費税別)';
+  al.font = { size: 12, bold: true };
+  al.alignment = { vertical: 'middle', indent: 1 };
+  cover.mergeCells('C12:D12');
+  const av = cover.getCell('C12');
+  av.numFmt = '"¥"#,##0';
+  av.font = { size: 15, bold: true };
+  av.alignment = { horizontal: 'right', vertical: 'middle', indent: 1 };
+  xlFill(cover, 'A12:D12', XL_BEIGE);
+  xlBox(cover, 'A12:D12', 'medium');
+  ['F', 'G', 'H'].forEach(c => xlBox(cover, `${c}12:${c}12`));
+
+  // ---- 明細表 ----
+  const HEAD = 14;
+  cover.getRow(HEAD).height = 18;
+  xlItemRow(cover, HEAD, '摘　　要', '数量', '単位', '単価', null);
+  cover.getCell(`H${HEAD}`).value = '金　額';
+  ['A', 'E', 'F', 'G', 'H'].forEach(c => {
+    const x = cover.getCell(`${c}${HEAD}`);
+    x.font = { bold: true, size: 10 };
+    x.alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+
+  const R0 = HEAD + 1;                                  // 工事区分の1行目
+  const secInfo = [];                                   // {name, totalCell}
+  secs.forEach((s, i) => secInfo.push({ name: xlsxSheetName(s.name || `工事${i + 1}`, used), src: s }));
+
+  secInfo.forEach((s, i) => {
+    const r = R0 + i;
+    xlItemRow(cover, r, s.src.name || '', 1, '式', null, `ROUND(E${r}*G${r},0)`);
+    cover.getCell(`G${r}`).value = { formula: xlsxRef(s.name, 'H{T}') };   // あとで埋める
+  });
+  const secLast = R0 + secInfo.length - 1;
+  const mgmtRow = secLast + 1, miscRow = secLast + 2;
+  const workSum = secInfo.length ? `SUM(H${R0}:H${secLast})` : '0';
+  xlItemRow(cover, mgmtRow, '現場管理費', Number(est.mgmtPct) || 0, '％', null,
+            `ROUND((${workSum})*E${mgmtRow}/100,0)`);
+  xlItemRow(cover, miscRow, '諸経費',     Number(est.miscPct) || 0, '％', null,
+            `ROUND((${workSum})*E${miscRow}/100,0)`);
+
+  // 空の枠を出精値引きの手前まで引く
+  const discRow = R0 + COVER_ROWS;
+  for (let r = miscRow + 1; r < discRow; r++) xlItemRow(cover, r, '', '', '', null, null);
+
+  // 出精値引き（紙では赤字）
+  xlItemRow(cover, discRow, '出精値引き', '', '', null, null);
+  const dc = cover.getCell(`H${discRow}`);
+  dc.value = Number(est.discount) || 0;                 // 人が決める額なので式にしない
+  dc.numFmt = '#,##0';
+  dc.font = { color: { argb: 'FFCC0000' } };
+  dc.alignment = { horizontal: 'right', vertical: 'middle' };
+  cover.getCell(`A${discRow}`).font = { color: { argb: 'FFCC0000' }, size: 10 };
+
+  const subRow = discRow + 1, taxRow = subRow + 1, grandRow = taxRow + 1;
+  xlTotalBlock(cover, subRow,
+    `${workSum}+H${mgmtRow}+H${miscRow}`,
+    `ROUND(H${subRow}*${rate},0)`,
+    `H${subRow}+H${taxRow}-H${discRow}`);
+  cover.getCell('C12').value = { formula: `H${subRow}` };   // 御見積金額＝小計
+
+  // ---- 備考 ----
+  const noteRow = grandRow + 1;
+  cover.mergeCells(`A${noteRow}:H${noteRow + 2}`);
+  const nb = cover.getCell(`A${noteRow}`);
+  nb.value = (est.notes || DEF_NOTES);
+  nb.alignment = { wrapText: true, vertical: 'top', indent: 1 };
+  nb.font = { size: 10 };
+  xlBox(cover, `A${noteRow}:H${noteRow + 2}`);
+
+  // ---- 下の欄（担当者・場所・期限・支払条件／振込先）----
+  const f0 = noteRow + 4;
+  [['担当者', co.staff || est.staff || ''],
+   ['場所', est.address || ''],
+   ['見積有効期限', jp(est.expiry)],
+   ['御支払い条件', co.payterm || 'お振込みor現金']].forEach(([k, v], i) => {
+    const r = f0 + i;
+    cover.getCell(`A${r}`).value = k;
+    cover.getCell(`A${r}`).font = { size: 10, bold: true };
+    cover.getCell(`A${r}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    cover.mergeCells(`B${r}:D${r}`);
+    cover.getCell(`B${r}`).value = v;
+    cover.getCell(`B${r}`).font = { size: 10 };
+    cover.getCell(`B${r}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    cover.getRow(r).height = 17;
+    xlBox(cover, `A${r}:A${r}`); xlBox(cover, `B${r}:D${r}`);
+    xlFill(cover, `A${r}:A${r}`, XL_BEIGE);
+  });
+  cover.mergeCells(`F${f0}:H${f0 + 3}`);
+  const bk = cover.getCell(`F${f0}`);
+  bk.value = 'お振込み先\n' + (co.bank || '');
+  bk.alignment = { wrapText: true, vertical: 'top', indent: 1 };
+  bk.font = { size: 10 };
+  xlBox(cover, `F${f0}:H${f0 + 3}`);
+
+  const tipRow = f0 + 5;
+  cover.mergeCells(`A${tipRow}:H${tipRow}`);
+  cover.getCell(`A${tipRow}`).value =
+    '※ 金額は式で入っています。内訳シートの数量・単価を直すと、この表紙の合計まで自動で変わります。';
+  cover.getCell(`A${tipRow}`).font = { size: 9, color: { argb: 'FF777777' } };
+
+  // ---- 内訳明細のシート ----
+  secInfo.forEach((s, si) => {
+    const ws = wb.addWorksheet(s.name);
+    xlSetup(ws);
+    ws.mergeCells('A1:H1');
+    const h = ws.getCell('A1');
+    h.value = '内 訳 明 細 書';
+    h.font = { size: 16, bold: true };
+    h.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(1).height = 26;
+    xlFill(ws, 'A1:H1', XL_BEIGE);
+    ws.mergeCells('G2:H2');
+    ws.getCell('G2').value = 'No. ' + String(si + 2).padStart(2, '0');
+    ws.getCell('G2').alignment = { horizontal: 'right' };
+    ws.getCell('G2').font = { size: 9 };
+    ws.getRow(3).height = 4;
+    xlBox(ws, 'A3:H3', 'medium');
+
+    ws.getCell('A5').value = '工事名称';
+    ws.getCell('A5').font = { size: 10, bold: true };
+    ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.mergeCells('B5:E5');
+    ws.getCell('B5').value = s.src.name || '';
+    ws.getCell('B5').font = { size: 12, bold: true };
+    ws.getCell('B5').alignment = { vertical: 'middle', indent: 1 };
+    ws.getRow(5).height = 20;
+    xlBox(ws, 'A5:A5'); xlBox(ws, 'B5:E5');
+    xlFill(ws, 'A5:A5', XL_BEIGE);
+
+    const dh = 7;
+    ws.getRow(dh).height = 18;
+    xlItemRow(ws, dh, '摘　　要', '数量', '単位', '単価', null);
+    ws.getCell(`H${dh}`).value = '金　額';
+    ['A', 'E', 'F', 'G', 'H'].forEach(c => {
+      const x = ws.getCell(`${c}${dh}`);
+      x.font = { bold: true, size: 10 };
+      x.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+    const d0 = dh + 1;
+    s.src.items.forEach((it, i) => {
+      const r = d0 + i;
+      xlItemRow(ws, r, it.name || '', Number(it.qty) || 0, it.unit || '',
+                Number(it.price) || 0, `ROUND(E${r}*G${r},0)`);
+    });
+    for (let r = d0 + s.src.items.length; r < d0 + DETAIL_ROWS; r++)
+      xlItemRow(ws, r, '', '', '', null, null);
+    const dLast = d0 + DETAIL_ROWS - 1;
+    const tRow  = dLast + 1;
+    xlTotalBlock(ws, tRow,
+      `SUM(H${d0}:H${dLast})`,
+      `ROUND(H${tRow}*${rate},0)`,
+      `H${tRow}+H${tRow + 1}`);
+    ws.getCell(`A${tRow + 4}`).value = '備　考：';
+    ws.getCell(`A${tRow + 4}`).font = { size: 10, bold: true };
+
+    // 表紙の工事区分から、このシートの合計を見に行かせる
+    const r = R0 + si;
+    cover.getCell(`G${r}`).value = { formula: xlsxRef(s.name, 'H' + tRow) };
+  });
+
+  // 工事区分が1つも無ければ、表紙だけで成立させる
+  if (!secInfo.length) {
+    cover.getCell(`G${R0}`) && (cover.getCell(`G${R0}`).value = 0);
+  }
+
+  const safe = v => String(v || '').replace(/[\\\/:*?"<>|]/g, '').slice(0, 40);
+  const buf  = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `見積_${safe(est.client)}_${safe(est.project) || est.num}.xlsx`;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   if (typeof showPastToast === 'function')
-    showPastToast('Excelを書き出しました。数量・単価を直すと合計まで自動で変わります');
+    showPastToast('Excelを書き出しました。内訳の数量・単価を直すと合計まで自動で変わります');
 }
 
 // ===== EXCEL EXPORT =====
