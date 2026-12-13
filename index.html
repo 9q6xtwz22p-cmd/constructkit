@@ -5906,8 +5906,6 @@ function xlsxSheetName(name, used) {
   used.add(n);
   return n;
 }
-// 他シートを参照するときの書き方。日本語名はクォートで囲む。
-const xlsxRef = (sheet, cell) => `'${String(sheet).replace(/'/g, "''")}'!${cell}`;
 
 // --- 見た目を付ける小道具 ---
 const xlBorder = (w) => ({ style: w || 'thin', color: { argb: 'FF000000' } });
@@ -5938,9 +5936,9 @@ function xlRowGrid(ws, r) {
 }
 function xlSetup(ws) {
   ws.columns = XL_COLS.map(c => ({ width: c.w }));
-  // 紙と同じく1枚に収める（縦も横も1ページ）
+  // 横幅はA4の1枚に収める。縦は改ページで切る（表紙／内訳ごとに1ページ）。
   ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true,
-                   fitToWidth: 1, fitToHeight: 1,
+                   fitToWidth: 1, fitToHeight: 0,
                    margins: { left: .4, right: .4, top: .5, bottom: .4, header: .2, footer: .2 } };
   ws.views = [{ showGridLines: false }];
 }
@@ -5956,7 +5954,7 @@ function xlItemRow(ws, r, name, qty, unit, price, amountFormula) {
   ['E', 'F'].forEach(c => ws.getCell(`${c}${r}`).alignment = { horizontal: 'center', vertical: 'middle' });
   ['G', 'H'].forEach(c => { const x = ws.getCell(`${c}${r}`); x.numFmt = '#,##0'; x.alignment = { horizontal: 'right', vertical: 'middle' }; });
   ws.getCell(`E${r}`).numFmt = '#,##0.##';
-  ws.getRow(r).height = 16;
+  ws.getRow(r).height = 14;        // 表紙が1ページに収まる高さ（23行ぶん）
   xlRowGrid(ws, r);
 }
 // 小計・消費税等・合計の3行
@@ -6087,13 +6085,12 @@ async function exportEstXlsx(id) {
   });
 
   const R0 = HEAD + 1;                                  // 工事区分の1行目
-  const secInfo = [];                                   // {name, totalCell}
-  secs.forEach((s, i) => secInfo.push({ name: xlsxSheetName(s.name || `工事${i + 1}`, used), src: s }));
+  const secInfo = secs.map(s => ({ src: s }));
 
   secInfo.forEach((s, i) => {
     const r = R0 + i;
     xlItemRow(cover, r, s.src.name || '', 1, '式', null, `ROUND(E${r}*G${r},0)`);
-    cover.getCell(`G${r}`).value = { formula: xlsxRef(s.name, 'H{T}') };   // あとで埋める
+    // 単価は内訳の合計。実際の行番号はあとで内訳を組んでから入れる。
   });
   const secLast = R0 + secInfo.length - 1;
   const mgmtRow = secLast + 1, miscRow = secLast + 2;
@@ -6163,70 +6160,76 @@ async function exportEstXlsx(id) {
     '※ 金額は式で入っています。内訳シートの数量・単価を直すと、この表紙の合計まで自動で変わります。';
   cover.getCell(`A${tipRow}`).font = { size: 9, color: { argb: 'FF777777' } };
 
-  // ---- 内訳明細のシート ----
+  // ---- 内訳明細（表紙と同じシートの下に続けて並べる）----
+  // シートを分けると ='解体工事'!H20 のような別シート参照になる。
+  // これはExcelでは動くが、Mac標準のNumbersで開くと読めずに金額が0になる。
+  // 1枚のシートに収めれば、どのアプリで開いても同じ数字が出る。
+  let cur = tipRow + 2;
   secInfo.forEach((s, si) => {
-    const ws = wb.addWorksheet(s.name);
-    xlSetup(ws);
-    ws.mergeCells('A1:H1');
-    const h = ws.getCell('A1');
+    // 改ページはその行の「下」に入るので、1つ手前で切る
+    cover.getRow(cur - 1).addPageBreak();      // ここから次のページ（紙と同じ区切り）
+
+    cover.mergeCells(`A${cur}:H${cur}`);
+    const h = cover.getCell(`A${cur}`);
     h.value = '内 訳 明 細 書';
     h.font = { size: 16, bold: true };
     h.alignment = { horizontal: 'center', vertical: 'middle' };
-    ws.getRow(1).height = 26;
-    xlFill(ws, 'A1:H1', XL_BEIGE);
-    ws.mergeCells('G2:H2');
-    ws.getCell('G2').value = 'No. ' + String(si + 2).padStart(2, '0');
-    ws.getCell('G2').alignment = { horizontal: 'right' };
-    ws.getCell('G2').font = { size: 9 };
-    ws.getRow(3).height = 4;
-    xlBox(ws, 'A3:H3', 'medium');
+    cover.getRow(cur).height = 26;
+    xlFill(cover, `A${cur}:H${cur}`, XL_BEIGE);
 
-    ws.getCell('A5').value = '工事名称';
-    ws.getCell('A5').font = { size: 10, bold: true };
-    ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' };
-    ws.mergeCells('B5:E5');
-    ws.getCell('B5').value = s.src.name || '';
-    ws.getCell('B5').font = { size: 12, bold: true };
-    ws.getCell('B5').alignment = { vertical: 'middle', indent: 1 };
-    ws.getRow(5).height = 20;
-    xlBox(ws, 'A5:A5'); xlBox(ws, 'B5:E5');
-    xlFill(ws, 'A5:A5', XL_BEIGE);
+    cover.mergeCells(`G${cur + 1}:H${cur + 1}`);
+    cover.getCell(`G${cur + 1}`).value = 'No. ' + String(si + 2).padStart(2, '0');
+    cover.getCell(`G${cur + 1}`).alignment = { horizontal: 'right' };
+    cover.getCell(`G${cur + 1}`).font = { size: 9 };
+    cover.getRow(cur + 2).height = 4;
+    xlBox(cover, `A${cur + 2}:H${cur + 2}`, 'medium');
 
-    const dh = 7;
-    ws.getRow(dh).height = 18;
-    xlItemRow(ws, dh, '摘　　要', '数量', '単位', '単価', null);
-    ws.getCell(`H${dh}`).value = '金　額';
+    const nameRow = cur + 4;
+    cover.getCell(`A${nameRow}`).value = '工事名称';
+    cover.getCell(`A${nameRow}`).font = { size: 10, bold: true };
+    cover.getCell(`A${nameRow}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    cover.mergeCells(`B${nameRow}:E${nameRow}`);
+    cover.getCell(`B${nameRow}`).value = s.src.name || '';
+    cover.getCell(`B${nameRow}`).font = { size: 12, bold: true };
+    cover.getCell(`B${nameRow}`).alignment = { vertical: 'middle', indent: 1 };
+    cover.getRow(nameRow).height = 20;
+    xlBox(cover, `A${nameRow}:A${nameRow}`); xlBox(cover, `B${nameRow}:E${nameRow}`);
+    xlFill(cover, `A${nameRow}:A${nameRow}`, XL_BEIGE);
+
+    const dh = nameRow + 2;
+    cover.getRow(dh).height = 18;
+    xlItemRow(cover, dh, '摘　　要', '数量', '単位', '単価', null);
+    cover.getCell(`H${dh}`).value = '金　額';
     ['A', 'E', 'F', 'G', 'H'].forEach(c => {
-      const x = ws.getCell(`${c}${dh}`);
+      const x = cover.getCell(`${c}${dh}`);
       x.font = { bold: true, size: 10 };
       x.alignment = { horizontal: 'center', vertical: 'middle' };
     });
     const d0 = dh + 1;
     s.src.items.forEach((it, i) => {
       const r = d0 + i;
-      xlItemRow(ws, r, it.name || '', Number(it.qty) || 0, it.unit || '',
+      xlItemRow(cover, r, it.name || '', Number(it.qty) || 0, it.unit || '',
                 Number(it.price) || 0, `ROUND(E${r}*G${r},0)`);
     });
     for (let r = d0 + s.src.items.length; r < d0 + DETAIL_ROWS; r++)
-      xlItemRow(ws, r, '', '', '', null, null);
+      xlItemRow(cover, r, '', '', '', null, null);
     const dLast = d0 + DETAIL_ROWS - 1;
     const tRow  = dLast + 1;
-    xlTotalBlock(ws, tRow,
+    xlTotalBlock(cover, tRow,
       `SUM(H${d0}:H${dLast})`,
       `ROUND(H${tRow}*${rate},0)`,
       `H${tRow}+H${tRow + 1}`);
-    ws.getCell(`A${tRow + 4}`).value = '備　考：';
-    ws.getCell(`A${tRow + 4}`).font = { size: 10, bold: true };
+    cover.getCell(`A${tRow + 4}`).value = '備　考：';
+    cover.getCell(`A${tRow + 4}`).font = { size: 10, bold: true };
 
-    // 表紙の工事区分から、このシートの合計を見に行かせる
+    // 表紙の工事区分に、この内訳の合計を入れる（同じシートの中なのでどこでも動く）
     const r = R0 + si;
-    cover.getCell(`G${r}`).value = { formula: xlsxRef(s.name, 'H' + tRow) };
+    cover.getCell(`G${r}`).value = { formula: `H${tRow}` };
+    cur = tRow + 6;
   });
 
   // 工事区分が1つも無ければ、表紙だけで成立させる
-  if (!secInfo.length) {
-    cover.getCell(`G${R0}`) && (cover.getCell(`G${R0}`).value = 0);
-  }
+  if (!secInfo.length && cover.getCell(`G${R0}`)) cover.getCell(`G${R0}`).value = 0;
 
   const safe = v => String(v || '').replace(/[\\\/:*?"<>|]/g, '').slice(0, 40);
   const buf  = await wb.xlsx.writeBuffer();
