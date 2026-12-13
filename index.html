@@ -4522,19 +4522,36 @@ function buildAcraftHTML(est) {
   });
   return html;
 }
+// 印刷のあいだだけページ名を差し替える。
+// ブラウザは印刷ヘッダーとPDFの保存名にページ名を使うので、
+// そのままだとアプリ名「まとめる現場」が紙の上に出てしまう。
+// （ヘッダー自体を消すかどうかは印刷画面の「ヘッダーとフッター」で決まる。
+//   そこを切っても、この名前は保存するPDFのファイル名として効く）
+function printAs(title, fill) {
+  const keep = document.title;
+  const safe = s => String(s||'').replace(/[\\\/:*?"<>|]/g,'').trim();
+  document.title = safe(title) || keep;
+  fill();
+  const back = () => { document.title = keep; window.removeEventListener('afterprint', back); };
+  window.addEventListener('afterprint', back);
+  setTimeout(back, 60000);           // afterprintが来ない環境の保険
+  window.print();
+}
 function printEst(id) {
   const est=estimates.find(e=>String(e.id)===String(id));
   if(!est)return;
   const style=localStorage.getItem('ck_print_style')||'acraft';
-  document.getElementById('print-area').innerHTML =
-    style==='acraft' ? buildAcraftHTML(est) : buildPrintHTML('estimate',est);
-  window.print();
+  printAs(['御見積書',est.client,est.project].filter(Boolean).join('_'), ()=>{
+    document.getElementById('print-area').innerHTML =
+      style==='acraft' ? buildAcraftHTML(est) : buildPrintHTML('estimate',est);
+  });
 }
 function printInv(id) {
   const inv=invoices.find(i=>String(i.id)===String(id));
   if(!inv)return;
-  document.getElementById('print-area').innerHTML=buildPrintHTML('invoice',inv);
-  window.print();
+  printAs(['請求書',inv.client,inv.project].filter(Boolean).join('_'), ()=>{
+    document.getElementById('print-area').innerHTML=buildPrintHTML('invoice',inv);
+  });
 }
 
 // ===== SHARE / EMAIL =====
