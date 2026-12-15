@@ -101,20 +101,20 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic Pro
 @media print {
   body > *:not(#print-area) { display: none !important; }
   #print-area { display: block !important; font-family: 'Helvetica Neue', Arial, sans-serif; color: #000; font-size: 11px; }
-  @page { margin: 15mm 18mm; size: A4; }
+  @page { margin: 15mm 21.5mm 15mm 24mm; size: A4; }
   /* ===== エークラフト形式 ===== */
   .ac-page { position: relative; font-family: 'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif; color: #000; }
   .ac-break { page-break-before: always; }
   .ac-titlebar { background: #FBE5D2; text-align: center; font-size: 21px; font-weight: 700; letter-spacing: 9px; padding: 9px 0 7px; }
-  .ac-no { text-align: right; font-size: 10px; padding: 3px 2px 2px; }
+  .ac-no { text-align: right; font-size: 10px; padding: 3px 2px 6px; }
   .ac-rule { border-top: 1.2px solid #000; border-bottom: 1.2px solid #000; height: 2px; margin-bottom: 6px; }
-  .ac-date { text-align: right; font-size: 10.5px; margin-bottom: 10px; }
-  .ac-toline { margin: 0 0 10px 22px; }
+  .ac-date { text-align: right; font-size: 10.5px; margin-bottom: 1px; }
+  .ac-toline { margin: 0 0 40px 22px; }
   .ac-to-name { font-size: 13px; font-weight: 700; border-bottom: 1.2px solid #000; padding: 0 90px 3px 4px; }
   /* 実物は左に「謹啓→件名→御見積金額」、右に「自社情報→印鑑枠」が並ぶ。
      実測（A4・pt）: 左 68〜380 / 右 393〜534。印鑑枠は御見積金額と同じ高さ。 */
   .ac-head { display: flex; justify-content: space-between; gap: 13px; margin-bottom: 4px; }
-  .ac-left { flex: 0 0 66%; min-width: 0; }
+  .ac-left { flex: 0 0 59%; min-width: 0; }
   .ac-greet { font-size: 9px; line-height: 1.85; padding-left: 4px; }
   .ac-from { flex: 0 0 31%; font-size: 10.5px; line-height: 1.75; position: relative; }
   .ac-from-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
@@ -126,10 +126,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic Pro
   .ac-seal span { width: 50px; height: 49px; border: 1px solid #000; margin-left: -1px; display: block; text-align: center; padding: 3px; }
   .ac-seal img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .ac-lbl { font-size: 11px; font-weight: 700; margin-right: 26px; }
-  .ac-subject { margin: 10px 0 10px 19px; }
+  .ac-subject { margin: 16px 0 18px 19px; }
   .ac-subject .ac-lbl { display: inline-block; width: 84px; font-size: 12px; font-weight: 700; }
   .ac-subject-v { font-size: 13px; font-weight: 700; }
-  .ac-amount { display: table; border: 1.4px solid #000; background: #FBE5D2; padding: 6px 18px; margin: 0 0 10px 0; }
+  .ac-amount { display: table; border: 1.4px solid #000; background: #FBE5D2; padding: 6px 18px; margin: 0 0 22px 0; }
   .ac-amount-l, .ac-amount-v { display: table-cell; vertical-align: baseline; }
   .ac-amount-l { padding-right: 18px; }
   .ac-amount-l { font-size: 13px; font-weight: 700; }
