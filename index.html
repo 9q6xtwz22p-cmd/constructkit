@@ -120,8 +120,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic Pro
   .ac-from-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
   .ac-from-staff { margin-top: 3px; }
   .ac-lic { font-size: 8.5px; margin-top: 2px; }
-  .ac-seal { display: flex; margin-top: 18px; }
-  .ac-seal span { width: 43px; height: 42px; border: 1px solid #000; margin-left: -1px; display: block; text-align: center; padding: 3px; }
+  /* 実物は、角印が住所・TEL・代表者名の右端に重なり、押印欄の右マスに丸印が押してある */
+  .ac-kakuin { position: absolute; right: -4px; top: 40px; width: 80px; height: 80px; object-fit: contain; }
+  .ac-seal { display: flex; justify-content: flex-end; margin-top: 8px; }
+  .ac-seal span { width: 50px; height: 49px; border: 1px solid #000; margin-left: -1px; display: block; text-align: center; padding: 3px; }
   .ac-seal img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .ac-lbl { font-size: 11px; font-weight: 700; margin-right: 26px; }
   .ac-subject { margin: 10px 0 10px 19px; }
@@ -4477,9 +4479,10 @@ function buildAcraftHTML(est) {
         ${co.tel?`<div>Tel ${esc(co.tel)}</div>`:''}
         ${co.staff?`<div class="ac-from-staff">${esc(co.staff)}</div>`:''}
         ${co.license?`<div class="ac-lic">${esc(co.license)}</div>`:''}
+        ${co.seal?`<img class="ac-kakuin" src="${co.seal}" alt="">`:''}
         <div class="ac-seal">
           <span></span><span></span>
-          <span>${co.seal?`<img src="${co.seal}" alt="">`:''}</span>
+          <span>${co.seal2?`<img src="${co.seal2}" alt="">`:''}</span>
         </div>
       </div>
     </div>
