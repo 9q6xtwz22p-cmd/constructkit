@@ -4490,7 +4490,7 @@ function buildAcraftHTML(est) {
     <div class="ac-notesbox">${esc(est.notes||DEF_NOTES).replace(/\n/g,'<br>')}</div>
     <div class="ac-footrow">
       <table class="ac-foottbl">
-        <tr><td class="ac-fl">担当者</td><td class="ac-fv">${esc(co.staff||est.staff||'')}</td></tr>
+        <tr><td class="ac-fl">担当者</td><td class="ac-fv">${esc(est.staff||co.staff||'')}</td></tr>
         <tr><td class="ac-fl">場所</td><td class="ac-fv">${esc(est.address||'')}</td></tr>
         <tr><td class="ac-fl">見積有効期限</td><td class="ac-fv">${jpDate(est.expiry)}</td></tr>
         <tr><td class="ac-fl">御支払い条件</td><td class="ac-fv">${esc(co.payterm||'お振込みor現金')}</td></tr>
